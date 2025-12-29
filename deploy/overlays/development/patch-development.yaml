@@ -1,0 +1,41 @@
+---
+# Development overlay for iSCSI NAS Provisioner
+# Apply with: kubectl apply -k overlays/development
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: iscsi-provisioner
+  namespace: iscsi-provisioner
+spec:
+  replicas: 1
+  template:
+    spec:
+      # Remove node selectors and tolerations for dev
+      nodeSelector: {}
+      tolerations: []
+      
+      # Remove topology spread for simpler development
+      topologySpreadConstraints: []
+      affinity: {}
+      
+      containers:
+        - name: provisioner
+          # Use IfNotPresent for faster development
+          imagePullPolicy: Always
+          
+          # Lower resources for development
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 256Mi
+          
+          # Add debug environment variable
+          env:
+            - name: LOG_LEVEL
+              value: "debug"
+            - name: ENABLE_LEADER_ELECTION
+              value: "false"  # Disable for single replica dev

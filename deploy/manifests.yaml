@@ -1,0 +1,345 @@
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: iscsi-provisioner
+  labels:
+    app.kubernetes.io/name: iscsi-provisioner
+    app.kubernetes.io/component: storage
+    app.kubernetes.io/part-of: iscsi-nas-provisioner
+  annotations:
+    openshift.io/description: "iSCSI NAS Dynamic Storage Provisioner"
+    openshift.io/display-name: "iSCSI Provisioner"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: nas-credentials
+  namespace: iscsi-provisioner
+type: Opaque
+stringData:
+  # IMPORTANT: Update these values for your environment
+  NAS_HOST: "CHANGE_ME"           # Your UGREEN NAS IP address (e.g., "10.0.0.245")
+  NAS_USER: "CHANGE_ME"           # Your NAS SSH username
+  # SSH key authentication (recommended) - paste your private key here
+  # Generate with: ssh-keygen -t rsa -b 4096 -f ~/.ssh/iscsi_nas_key
+  # Or use ./scripts/generate-ssh-secret.sh to create this secret
+  NAS_PRIVATE_KEY: |
+    -----BEGIN OPENSSH PRIVATE KEY-----
+    PASTE_YOUR_PRIVATE_KEY_HERE
+    -----END OPENSSH PRIVATE KEY-----
+  NAS_IQN: "iqn.2025-12.local.nas"  # Base IQN for dynamic targets
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: iscsi-provisioner
+  namespace: iscsi-provisioner
+  labels:
+    app.kubernetes.io/name: iscsi-provisioner
+    app.kubernetes.io/component: storage
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: iscsi-provisioner
+  labels:
+    app.kubernetes.io/name: iscsi-provisioner
+    app.kubernetes.io/component: storage
+rules:
+  # PersistentVolume management
+  - apiGroups: [""]
+    resources: ["persistentvolumes"]
+    verbs: ["get", "list", "watch", "create", "delete", "update", "patch"]
+  # PersistentVolumeClaim management
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    verbs: ["get", "list", "watch", "update", "patch"]
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims/status"]
+    verbs: ["update", "patch"]
+  # StorageClass access
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["storageclasses"]
+    verbs: ["get", "list", "watch"]
+  # Volume attachment support (for CSI migration compatibility)
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["volumeattachments"]
+    verbs: ["get", "list", "watch"]
+  # Event recording
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "update", "patch", "list", "watch"]
+  # Leader election via endpoints (legacy)
+  - apiGroups: [""]
+    resources: ["endpoints"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # Leader election via leases (preferred)
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # Node information for topology-aware provisioning
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "watch"]
+  # Pod information for volume provisioning context
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+  # VolumeSnapshot support for VM cloning
+  - apiGroups: ["snapshot.storage.k8s.io"]
+    resources: ["volumesnapshots", "volumesnapshotcontents", "volumesnapshotclasses"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["snapshot.storage.k8s.io"]
+    resources: ["volumesnapshots/status", "volumesnapshotcontents/status"]
+    verbs: ["update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: iscsi-provisioner
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: iscsi-provisioner
+subjects:
+  - kind: ServiceAccount
+    name: iscsi-provisioner
+    namespace: iscsi-provisioner
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: iscsi-provisioner
+  namespace: iscsi-provisioner
+  labels:
+    app.kubernetes.io/name: iscsi-provisioner
+    app.kubernetes.io/component: storage
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: iscsi-provisioner
+  unhealthyPodEvictionPolicy: IfHealthyBudget
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: iscsi-provisioner
+  namespace: iscsi-provisioner
+  labels:
+    app.kubernetes.io/name: iscsi-provisioner
+    app.kubernetes.io/component: storage
+    app.kubernetes.io/part-of: iscsi-nas-provisioner
+    app.kubernetes.io/version: "1.1.0"
+  annotations:
+    # OpenShift will automatically update the image when the ImageStream changes
+    image.openshift.io/triggers: |
+      [{"from":{"kind":"ImageStreamTag","name":"iscsi-nas-provisioner:latest"},"fieldPath":"spec.template.spec.containers[?(@.name==\"provisioner\")].image"}]
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: iscsi-provisioner
+      app.kubernetes.io/name: iscsi-provisioner
+  template:
+    metadata:
+      labels:
+        app: iscsi-provisioner
+        app.kubernetes.io/name: iscsi-provisioner
+        app.kubernetes.io/component: storage
+        app.kubernetes.io/version: "1.1.0"
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/metrics"
+    spec:
+      serviceAccountName: iscsi-provisioner
+      securityContext:
+        runAsNonRoot: true
+      # Topology spread for better distribution across zones
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: iscsi-provisioner
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app: iscsi-provisioner
+      # Pod anti-affinity for high availability
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchExpressions:
+                    - key: app
+                      operator: In
+                      values:
+                        - iscsi-provisioner
+                topologyKey: kubernetes.io/hostname
+      # Prioritize scheduling on infrastructure nodes if labeled
+      # Uncomment nodeSelector if you have dedicated infra nodes:
+      # nodeSelector:
+      #   node-role.kubernetes.io/infra: ""
+      tolerations:
+        - key: node-role.kubernetes.io/infra
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: provisioner
+          image: quay.io/jcoyne/iscsi-nas-provisioner:latest
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+          ports:
+            - name: metrics
+              containerPort: 8080
+              protocol: TCP
+            - name: health
+              containerPort: 8081
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: health
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          env:
+            # NAS Connection Configuration
+            - name: NAS_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: nas-credentials
+                  key: NAS_HOST
+            - name: NAS_USER
+              valueFrom:
+                secretKeyRef:
+                  name: nas-credentials
+                  key: NAS_USER
+            - name: NAS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nas-credentials
+                  key: NAS_PASSWORD
+                  optional: true
+            - name: NAS_PRIVATE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nas-credentials
+                  key: NAS_PRIVATE_KEY
+                  optional: true
+            - name: NAS_IQN
+              valueFrom:
+                secretKeyRef:
+                  name: nas-credentials
+                  key: NAS_IQN
+            # Provisioner Configuration
+            - name: PROVISIONER_NAME
+              value: "iscsi-nas.storage.openshift.io"
+            # Leader Election Configuration
+            - name: ENABLE_LEADER_ELECTION
+              value: "true"
+            - name: LEADER_ELECTION_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            # Pod Identity
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: iscsi-provisioner-metrics
+  namespace: iscsi-provisioner
+  labels:
+    app.kubernetes.io/name: iscsi-provisioner
+    app.kubernetes.io/component: storage
+  annotations:
+    prometheus.io/scrape: \"true\"
+    prometheus.io/port: \"8080\"
+spec:
+  ports:
+    - name: metrics
+      port: 8080
+      targetPort: metrics
+      protocol: TCP
+    - name: health
+      port: 8081
+      targetPort: health
+      protocol: TCP
+  selector:
+    app: iscsi-provisioner
+  type: ClusterIP
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: iscsi-provisioner
+  namespace: iscsi-provisioner
+  labels:
+    app.kubernetes.io/name: iscsi-provisioner
+    app.kubernetes.io/component: storage
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: iscsi-provisioner
+  endpoints:
+    - port: metrics
+      interval: 30s
+      path: /metrics
+      scheme: http
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: iscsi-nas
+  annotations:
+    # Set to "true" to make this the cluster default, "false" for VM-only use
+    storageclass.kubernetes.io/is-default-class: "false"
+    # OpenShift Virtualization annotations
+    storageclass.kubevirt.io/is-default-virt-class: "true"
+    cdi.kubevirt.io/clone-strategy: "copy"
+    description: "iSCSI block storage from UGREEN NAS - optimized for VMs"
+provisioner: iscsi-nas.storage.openshift.io
+parameters:
+  fsType: ext4
+reclaimPolicy: Delete
+volumeBindingMode: Immediate
+allowVolumeExpansion: true

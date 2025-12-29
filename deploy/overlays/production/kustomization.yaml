@@ -1,0 +1,21 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: iscsi-provisioner
+
+resources:
+  - ../../
+
+patchesStrategicMerge:
+  - patch-production.yaml
+
+# Set production image
+images:
+  - name: iscsi-nas-provisioner
+    newName: registry.example.com/storage/iscsi-nas-provisioner
+    newTag: v1.0.0
+
+# Set replicas to 2 for HA
+replicas:
+  - name: iscsi-provisioner
+    count: 2

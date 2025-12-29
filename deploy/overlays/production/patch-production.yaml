@@ -1,0 +1,57 @@
+---
+# Production patch for iSCSI NAS Provisioner
+# Apply with: kubectl apply -k overlays/production
+
+# Increase replicas for HA
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: iscsi-provisioner
+  namespace: iscsi-provisioner
+spec:
+  replicas: 2
+  template:
+    spec:
+      # Remove nodeSelector for infra nodes if not using them
+      nodeSelector: {}
+      tolerations: []
+      
+      # Increase resources for production workloads
+      containers:
+        - name: provisioner
+          resources:
+            requests:
+              cpu: 200m
+              memory: 256Mi
+            limits:
+              cpu: 1000m
+              memory: 1Gi
+          
+          # Add startup probe for slow NAS connections
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: 8081
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 30
+          
+          # Adjust probes for production
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8081
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 3
+          
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8081
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            timeoutSeconds: 10
+            failureThreshold: 3

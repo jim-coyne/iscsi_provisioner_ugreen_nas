@@ -1,0 +1,112 @@
+---
+# PrometheusRule for iSCSI NAS Provisioner Alerts
+# Requires Prometheus Operator installed in the cluster
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: iscsi-provisioner-alerts
+  namespace: iscsi-provisioner
+  labels:
+    app.kubernetes.io/name: iscsi-provisioner
+    app.kubernetes.io/component: storage
+    prometheus: kube-prometheus
+spec:
+  groups:
+    - name: iscsi-provisioner
+      interval: 30s
+      rules:
+        # Alert when operator is down
+        - alert: ISCSIProvisionerDown
+          expr: up{job="iscsi-provisioner-metrics"} == 0
+          for: 5m
+          labels:
+            severity: critical
+            component: storage
+          annotations:
+            summary: "iSCSI NAS Provisioner is down"
+            description: "The iSCSI NAS Provisioner has been down for more than 5 minutes. Storage provisioning is unavailable."
+            runbook_url: "https://github.com/jicoyne/iscsi-nas-provisioner/blob/main/docs/runbooks/provisioner-down.md"
+        
+        # Alert when workqueue is backed up
+        - alert: ISCSIProvisionerHighQueueDepth
+          expr: workqueue_depth{namespace="iscsi-provisioner"} > 10
+          for: 10m
+          labels:
+            severity: warning
+            component: storage
+          annotations:
+            summary: "iSCSI Provisioner workqueue depth is high"
+            description: "The provisioner workqueue has {{ $value }} items pending for more than 10 minutes. This may indicate slow NAS performance or connectivity issues."
+            runbook_url: "https://github.com/jicoyne/iscsi-nas-provisioner/blob/main/docs/runbooks/high-queue-depth.md"
+        
+        # Alert on high memory usage
+        - alert: ISCSIProvisionerHighMemory
+          expr: container_memory_usage_bytes{namespace="iscsi-provisioner",pod=~"iscsi-provisioner-.*"} / container_spec_memory_limit_bytes{namespace="iscsi-provisioner",pod=~"iscsi-provisioner-.*"} > 0.9
+          for: 5m
+          labels:
+            severity: warning
+            component: storage
+          annotations:
+            summary: "iSCSI Provisioner memory usage is high"
+            description: "Memory usage is at {{ $value | humanizePercentage }} for more than 5 minutes."
+            runbook_url: "https://github.com/jicoyne/iscsi-nas-provisioner/blob/main/docs/runbooks/high-memory.md"
+        
+        # Alert on high CPU usage
+        - alert: ISCSIProvisionerHighCPU
+          expr: rate(container_cpu_usage_seconds_total{namespace="iscsi-provisioner",pod=~"iscsi-provisioner-.*"}[5m]) > 0.8
+          for: 10m
+          labels:
+            severity: warning
+            component: storage
+          annotations:
+            summary: "iSCSI Provisioner CPU usage is high"
+            description: "CPU usage is at {{ $value | humanizePercentage }} for more than 10 minutes."
+            runbook_url: "https://github.com/jicoyne/iscsi-nas-provisioner/blob/main/docs/runbooks/high-cpu.md"
+        
+        # Alert on frequent restarts
+        - alert: ISCSIProvisionerFrequentRestarts
+          expr: rate(kube_pod_container_status_restarts_total{namespace="iscsi-provisioner",pod=~"iscsi-provisioner-.*"}[1h]) > 0.05
+          for: 5m
+          labels:
+            severity: warning
+            component: storage
+          annotations:
+            summary: "iSCSI Provisioner is restarting frequently"
+            description: "The provisioner has restarted {{ $value }} times in the last hour."
+            runbook_url: "https://github.com/jicoyne/iscsi-nas-provisioner/blob/main/docs/runbooks/frequent-restarts.md"
+        
+        # Alert on slow provisioning
+        - alert: ISCSIProvisionerSlowProvisioning
+          expr: histogram_quantile(0.95, rate(workqueue_work_duration_seconds_bucket{namespace="iscsi-provisioner"}[5m])) > 120
+          for: 10m
+          labels:
+            severity: warning
+            component: storage
+          annotations:
+            summary: "iSCSI Provisioner is slow"
+            description: "95th percentile provisioning time is {{ $value }}s, which is above the 120s threshold."
+            runbook_url: "https://github.com/jicoyne/iscsi-nas-provisioner/blob/main/docs/runbooks/slow-provisioning.md"
+        
+        # Alert when no leader is elected
+        - alert: ISCSIProvisionerNoLeader
+          expr: sum(leader_election_master_status{namespace="iscsi-provisioner"}) == 0
+          for: 5m
+          labels:
+            severity: critical
+            component: storage
+          annotations:
+            summary: "iSCSI Provisioner has no leader"
+            description: "No leader has been elected for the provisioner for more than 5 minutes. Storage provisioning may be unavailable."
+            runbook_url: "https://github.com/jicoyne/iscsi-nas-provisioner/blob/main/docs/runbooks/no-leader.md"
+        
+        # Alert on high error rate
+        - alert: ISCSIProvisionerHighErrorRate
+          expr: rate(workqueue_retries_total{namespace="iscsi-provisioner"}[5m]) > 0.1
+          for: 10m
+          labels:
+            severity: warning
+            component: storage
+          annotations:
+            summary: "iSCSI Provisioner has high error rate"
+            description: "The provisioner is retrying operations at {{ $value }} per second."
+            runbook_url: "https://github.com/jicoyne/iscsi-nas-provisioner/blob/main/docs/runbooks/high-error-rate.md"

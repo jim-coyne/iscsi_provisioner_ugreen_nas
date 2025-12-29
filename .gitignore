@@ -1,0 +1,29 @@
+.DS_Store
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
+
+# Binaries
+bin/
+manager
+*.exe
+
+# Test coverage
+*.out
+cover.out
+
+# Go
+vendor/
+
+# Container
+*.tar
+*.tar.gz
+
+# Secrets with SSH keys (never commit!)
+deploy/nas-credentials-with-key.yaml
+deploy/nas-credentials-secret.yaml
+**/id_rsa*
+**/*.pem
+**/*.key

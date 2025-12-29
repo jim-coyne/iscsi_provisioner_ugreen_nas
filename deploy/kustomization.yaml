@@ -1,0 +1,37 @@
+# Kustomize configuration for iSCSI NAS Provisioner
+# Usage: kubectl apply -k deploy/
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: iscsi-provisioner
+
+resources:
+  - manifests.yaml
+
+# Common labels applied to all resources
+commonLabels:
+  app.kubernetes.io/managed-by: kustomize
+  app.kubernetes.io/part-of: iscsi-nas-provisioner
+
+# Image transformer for easy image updates
+images:
+  - name: iscsi-nas-provisioner
+    newName: iscsi-nas-provisioner
+    newTag: latest
+
+# ConfigMap generator for non-sensitive config
+configMapGenerator:
+  - name: provisioner-config
+    literals:
+      - PROVISIONER_NAME=iscsi-nas.storage.openshift.io
+      - ENABLE_LEADER_ELECTION=true
+
+# Patches for different environments
+# Uncomment to use patches:
+# patchesStrategicMerge:
+#   - patch-production.yaml
+
+# Replicas transformer
+replicas:
+  - name: iscsi-provisioner
+    count: 1
